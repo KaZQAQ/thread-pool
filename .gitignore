@@ -1,0 +1,17 @@
+# 构建产物
+build/
+cmake-build-*/
+compile_commands.json
+
+# CTest 运行日志
+Testing/
+**/Testing/
+
+# 编辑器（等 C5-4 修好 .vscode 再考虑纳入）
+.vscode/
+
+# 杂项
+*.swp
+*.o
+*.a
+.DS_Store
