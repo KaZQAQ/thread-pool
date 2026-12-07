@@ -1,3 +1,5 @@
+![CI](https://github.com/KaZQAQ/thread-pool/actions/workflows/ci.yml/badge.svg)
+
 线程池的思路是：
 
 提前创建固定数量的线程，让线程反复从任务队列中取任务执行。
