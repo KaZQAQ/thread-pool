@@ -113,3 +113,15 @@ TEST(ThreadPoolShutdown, StopFromInsideWorker) {
 
     EXPECT_NO_THROW(f.get());
 }
+
+TEST(ThreadPoolShutdown, DestroyFromInsideWorker) {
+    auto pool = std::make_unique<ThreadPool>(2);
+    ThreadPool* raw = pool.get();
+
+    auto f = raw->submit([&pool] {
+        pool.reset();                 // 在 worker 线程上析构池子
+    });
+
+    EXPECT_NO_THROW(f.get());         // 修复前：进程 terminate，根本到不了这行
+    EXPECT_EQ(pool, nullptr);
+}

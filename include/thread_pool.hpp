@@ -1,12 +1,12 @@
 #pragma once
 
+#include <stdexcept>
 #include <thread>
 #include <vector>
 #include <functional>
 #include <future>
 #include <utility>
 #include <type_traits>
-#include <future>
 #include <memory>
 
 #include "thread_safe_queue.hpp"
@@ -16,17 +16,16 @@ class ThreadPool {
 public:
     explicit ThreadPool(std::size_t num_threads) {
         if (num_threads == 0) throw std::invalid_argument("ThreadPool 需要至少 1 个线程"); 
+        tasks_ = std::make_shared<ThreadSafeQueue<std::function<void()>>> ();
         try{
             for(std::size_t i = 0; i < num_threads; i++) {
-                workers_.emplace_back([this](){
+                workers_.emplace_back([tasks = tasks_](){
                     std::function<void()> task;
-                    while (tasks_.wait_and_pop(task)) {
-                        task();
-                    }
+                    while (tasks->wait_and_pop(task)) task();
                 });
             }
         } catch(...) {
-            tasks_.close();
+            tasks_->close();
             for(auto& x : workers_) {
                 if(x.joinable()) x.join();
             }
@@ -38,11 +37,15 @@ public:
     ~ThreadPool() { stop(); }
 
     void stop() {                       // 幂等：重复调用安全
-        tasks_.close();                 // 唤醒所有 worker，并拒绝后续任务
+        tasks_->close();                 // 唤醒所有 worker，并拒绝后续任务
         for (auto& t : workers_) {
             if (!t.joinable()) continue;
-            if (t.get_id() == std::this_thread::get_id()) continue;
-            t.join(); 
+            if (t.get_id() == std::this_thread::get_id()) {
+                t.detach();
+                continue;
+            }  else {
+                t.join();
+            }
         }
     }
 
@@ -56,7 +59,7 @@ public:
 
             auto wrapper = [task]() mutable { (*task)(); };
 
-            if(!tasks_.try_push(std::move(wrapper)))  {throw std::runtime_error("ThreadPool 已关闭，任务未提交");}
+            if(!tasks_->try_push(std::move(wrapper)))  {throw std::runtime_error("ThreadPool 已关闭，任务未提交");}
 
             return result;
         }
@@ -66,7 +69,7 @@ public:
     ThreadPool& operator=(const ThreadPool&) = delete;
 
 private:
-    ThreadSafeQueue<std::function<void()>> tasks_;
+    std::shared_ptr<ThreadSafeQueue<std::function<void()>>> tasks_;
 
     std::vector<std::thread> workers_;
 };
