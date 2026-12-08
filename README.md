@@ -1,37 +1,144 @@
-![CI](https://github.com/KaZQAQ/thread-pool/actions/workflows/ci.yml/badge.svg)
+# thread_pool
 
-线程池的思路是：
+[![CI](https://github.com/KaZQAQ/thread-pool/actions/workflows/ci.yml/badge.svg)](https://github.com/KaZQAQ/thread-pool/actions/workflows/ci.yml)
+![C++17](https://img.shields.io/badge/C%2B%2B-17-blue)
+![header-only](https://img.shields.io/badge/header--only-yes-brightgreen)
 
-提前创建固定数量的线程，让线程反复从任务队列中取任务执行。
+一个 header-only 的 C++17 线程池。**13 个 GoogleTest 用例**覆盖 API 契约、并发正确性与
+关闭语义；CI 在 GCC 13 上覆盖 Debug、Release、ASan/UBSan、TSan 四种配置，
+并用 Clang 做额外编译验证。
 
-第一步：理解 packaged_task 和 future
-可以把它们理解成一对：
+A header-only C++17 thread pool with a GoogleTest suite and a GCC/Clang CI matrix
+running Debug, Release, ASan/UBSan and TSan builds.
 
-- std::packaged_task：包装一个函数，执行它时保存返回结果。
-- std::future：让调用者在之后获取这个结果。
+## 特性
 
-例如：
+- `submit()` 接受任意可调用对象（lambda、函数指针、`std::function`、**move-only 可调用对象**），返回 `std::future`
+- 任务内的异常不会终止进程，而是通过 `future::get()` 重新抛出
+- 关闭语义明确：排空已提交的任务后退出；关闭后提交抛 `std::runtime_error`
+- worker 持有任务队列的共享所有权，因此**池子可以在 worker 线程内部被析构**
+- 四套 CMake preset：`debug` / `release` / `asan` / `tsan`
 
-```c++
-#include <iostream>
-#include <future>
+## 快速开始
 
-int main() {
-    std::packaged_task<int()> task([]() {
-        return 42;
-    });
+依赖：C++17 编译器、CMake ≥ 3.20、GoogleTest
 
-    std::future<int> result = task.get_future();
+```bash
+sudo apt install libgtest-dev libgmock-dev
 
-    task(); // 执行任务
-
-    std::cout << result.get() << '\n'; // 42
-}
+cmake --preset debug
+cmake --build --preset debug -j"$(nproc)"
+ctest --preset debug
 ```
+
+TSan 预设需要关闭 ASLR（Ubuntu 24.04 默认 `vm.mmap_rnd_bits=32`，TSan 无法映射）：
+
+```bash
+cmake --preset tsan
+./scripts/run-tsan.sh
+```
+
+## 用法
+
+```cpp
+#include <thread_pool.hpp>
+
+ThreadPool pool(4);
+
+// 任意返回值
+auto f = pool.submit([] { return 42; });
+int v = f.get();                        // 42
+
+// 任务内异常通过 future 传播，不会 terminate
+auto g = pool.submit([]() -> int { throw std::runtime_error("boom"); });
+try { g.get(); } catch (const std::runtime_error& e) { /* boom */ }
+
+// move-only 可调用对象
+auto p = std::make_unique<int>(41);
+auto h = pool.submit([p = std::move(p)] { return *p + 1; });
+int w = h.get();                        // 42
+
+// 关闭：排空队列后退出
+pool.stop();
+```
+
+## 设计
+
+### 1. 任务封装：`packaged_task` + `shared_ptr`
+
+```cpp
+auto task    = std::make_shared<std::packaged_task<ReturnType()>>(std::forward<F>(func));
+auto future  = task->get_future();
+auto wrapper = [task]() mutable { (*task)(); };
+```
+
+`packaged_task` 捕获任务抛出的任何异常并存入共享状态，`future::get()` 时重新抛出——
+这是 worker 循环里没有 `try/catch` 却不会 `std::terminate` 的原因。
+
+`packaged_task` 本身不可拷贝，而任务队列存储的 `std::function<void()>` 要求可拷贝。
+用 `shared_ptr` 持有 `packaged_task`，再让 wrapper 捕获这个 `shared_ptr`，就把
+"不可拷贝的任务"变成了"可拷贝的句柄"。这也是 `submit()` 能接受 move-only 可调用对象的原因。
+
+### 2. 生命周期解耦
+
+worker 捕获的是任务队列的 `shared_ptr`，而不是 `ThreadPool` 的 `this`：
+
+```cpp
+workers_.emplace_back([tasks = tasks_] {
+    std::function<void()> task;
+    while (tasks->wait_and_pop(task)) task();
+});
+```
+
+因此池子对象被销毁后，worker 仍可安全访问队列。`stop()` 检测到调用者本身是 worker 时
+对它执行 `detach()`——`join()` 自身会抛 `std::system_error`，而销毁仍处于 joinable 状态的
+`std::thread` 会触发 `std::terminate`；其余 worker 正常 `join()`。
+
+### 3. 关闭语义
+
+| 场景 | 行为 |
+| --- | --- |
+| 主线程调用 `stop()` | 排空队列后返回 |
+| worker 内调用 `stop()` | detach 自身后返回，剩余任务由该 worker 继续处理 |
+| 关闭后调用 `submit()` | 抛 `std::runtime_error` |
+| 串行重复调用 `stop()` | 安全 |
+
+## 测试
+
+| 套件 | 用例 |
+| --- | --- |
+| `ThreadPoolApi`（7） | `SubmitReturnsInt`、`SubmitReturnsVoid`、`SubmitCapturedByValue`、`SubmitStdFunctionLvalue`、`ZeroThreadsThrows`、`FutureCanOnlyBeConsumedOnce`、`SubmitMoveOnlyCallable` |
+| `ThreadPoolConcurrency`（2） | `TaskExceptionPropagates`、`EveryTaskRunsExactlyOnce` |
+| `ThreadPoolShutdown`（4） | `SubmitAfterStopThrows`、`QueuedTasksDrainBeforeStop`、`StopFromInsideWorker`、`DestroyFromInsideWorker` |
+
+CI 矩阵：GCC 13 × {Debug, Release, ASan/UBSan, TSan} + Clang × Debug。
+并发与关闭相关用例在 Debug 构建下额外重复 50 次（`ctest --repeat until-fail:50`）。
 
 ## 已知限制
 
-- 不得在 worker 线程内部析构 `ThreadPool`（会触发 `std::terminate`）。
-  在任务中如需关闭，调用 `stop()` 即可；析构请由持有池子的线程完成。
-- `stop()` 的语义是"排空队列中已有的任务后退出"，不会丢弃已提交的任务。
-- `submit()` 在池子已关闭时抛 `std::runtime_error`，而不是返回无效 future。
+- `stop()` 与析构不是线程安全的，必须串行调用，不可并发触发
+- 在 worker 内调用 `stop()` 时，该调用返回不代表队列已排空
+- 不支持任务取消、优先级与定时任务
+- 尚未提供性能基准数据
+
+## 项目结构
+
+```
+include/thread_pool.hpp         线程池实现
+include/thread_safe_queue.hpp   关闭感知的任务队列
+src/main.cpp                    示例程序
+tests/test_pool.cpp             13 个用例
+CMakePresets.json               debug / release / asan / tsan
+scripts/run-tsan.sh             TSan 构建与测试（关闭 ASLR）
+.github/workflows/ci.yml        5 个 job 的 CI 矩阵
+```
+
+## Roadmap
+
+- [ ] work-stealing 调度，改善任务粒度不均时的负载均衡
+- [ ] 任务取消
+- [ ] 与串行执行、`std::async`、`std::jthread` 的性能对比基准
+
+## License
+
+MIT
