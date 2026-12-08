@@ -31,18 +31,13 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtest-dev libgmock-dev clang
+          sudo apt-get install -y libgtest-dev libgmock-dev clang libbenchmark-dev
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}
 
       - name: Build
-        run: |
-          if [[ "${{ matrix.preset }}" == "tsan" ]]; then
-            setarch "$(uname -m)" -R cmake --build --preset tsan -j"$(nproc)"
-          else
-            cmake --build --preset ${{ matrix.preset }} -j"$(nproc)"
-          fi
+        run: cmake --build --preset ${{ matrix.preset }} -j"$(nproc)"
 
       - name: Test
         run: |
@@ -55,3 +50,9 @@ jobs:
       - name: Stress concurrency tests
         if: matrix.preset == 'debug'
         run: ctest --preset debug --repeat until-fail:50 -R 'ThreadPoolConcurrency|ThreadPoolShutdown'
+
+      - name: Build benchmarks
+        if: matrix.preset == 'release'
+        run: |
+          cmake --preset bench
+          cmake --build --preset bench -j"$(nproc)"

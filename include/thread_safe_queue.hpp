@@ -26,12 +26,14 @@ class ThreadSafeQueue {
 
         //更安全的push，防止关闭后仍可push
         bool try_push(T value) {
+            bool was_empty = false;
             {
                 std::lock_guard lock(mutex_);
                 if (closed_) return false;
+                was_empty = queue_.empty();
                 queue_.push(std::move(value));
             }
-            cv_.notify_one();
+            if(was_empty) cv_.notify_one();
             return true;
         }
 

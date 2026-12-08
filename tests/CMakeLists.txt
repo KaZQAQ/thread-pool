@@ -14,4 +14,4 @@ target_compile_options(thread_pool_tests PRIVATE ${THREAD_POOL_WARNINGS})
 
 # 把每个 TEST 注册成独立的 ctest 条目
 include(GoogleTest)
-gtest_discover_tests(thread_pool_tests)
+gtest_discover_tests(thread_pool_tests DISCOVERY_MODE PRE_TEST)

@@ -31,3 +31,8 @@ include(CTest)
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
+
+option(THREAD_POOL_BUILD_BENCHMARKS "Build benchmarks" OFF)
+if(THREAD_POOL_BUILD_BENCHMARKS)
+    add_subdirectory(benchmarks)
+endif()
