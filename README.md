@@ -38,10 +38,16 @@ cmake --preset tsan
 ./scripts/run-tsan.sh
 ```
 
-## 作为依赖使用
-
 ```bash
 cmake --install build/debug --prefix /path/to/prefix
+```
+
+```cmake
+find_package(thread_pool 1.0 CONFIG REQUIRED)
+target_link_libraries(your_app PRIVATE thread_pool::thread_pool)
+```
+
+头文件由导出的 target 自动提供，无需手动 `include_directories`。
 
 ## 用法
 
