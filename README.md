@@ -38,6 +38,11 @@ cmake --preset tsan
 ./scripts/run-tsan.sh
 ```
 
+## 作为依赖使用
+
+```bash
+cmake --install build/debug --prefix /path/to/prefix
+
 ## 用法
 
 ```cpp

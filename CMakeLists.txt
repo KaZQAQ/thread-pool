@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 
 project(thread_pool
-    VERSION 1.0
+    VERSION 1.0.0
     LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -36,3 +36,33 @@ option(THREAD_POOL_BUILD_BENCHMARKS "Build benchmarks" OFF)
 if(THREAD_POOL_BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
 endif()
+
+# ---------- 安装与导出 ----------
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+install(TARGETS thread_pool
+    EXPORT thread_poolTargets)
+
+install(DIRECTORY include/
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+install(EXPORT thread_poolTargets
+    FILE thread_poolTargets.cmake
+    NAMESPACE thread_pool::
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/thread_pool)
+
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/thread_poolConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion)
+
+configure_package_config_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/cmake/thread_poolConfig.cmake.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/thread_poolConfig.cmake"
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/thread_pool)
+
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/thread_poolConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/thread_poolConfigVersion.cmake"
+    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/thread_pool)
