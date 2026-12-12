@@ -2,14 +2,16 @@
 
 // WorkStealingPool：每个 worker 拥有一条本地任务队列的线程池。
 //
-// 对外语义与 ThreadPool 保持一致：
-//   - num_threads == 0 抛 std::invalid_argument
-//   - submit 返回 std::future，任务内异常经 future 重新抛出
-//   - 关闭后 submit 抛 std::runtime_error
-//   - stop() 排空队列后退出
-//   - 可在任意线程（包括 worker 自身）中析构：worker 只持有 shared_ptr<State>
+// 与早期版本的区别：提交路径不再有全局 mutex。
+//   - 每条队列自带 mutex + condition_variable
+//   - submit 只锁目标队列，然后唤醒该队列的 worker
+//   - 空闲 worker 睡在自己的队列上，超时后重试偷取（保证不会永久睡死）
+//
+// 对外语义与 ThreadPool 一致：submit 返回 future、异常经 future 传播、
+// 关闭后提交抛 std::runtime_error、stop() 排空后退出、可在任意线程析构。
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
@@ -44,27 +46,18 @@ public:
 
     ~WorkStealingPool() { stop(); }
 
-    //关闭池子
-    //   1. closed = true
-    //   2. cv.notify_all() 唤醒所有睡眠中的 worker
-    //   3. 遍历 workers_：自己 detach，其他 join
-    //   参考 ThreadPool::stop() 的结构
-    
     void stop() {
-        // 必须在 wait_mutex 下置位 closed：
-        // worker 的等待谓词是 closed || pending > 0，谓词检查与 cv.wait 之间
-        // 不是原子的。若这里不持锁就置位并 notify，通知可能落在
-        // "worker 检查完谓词但还没进入等待"的窗口里，导致 worker 永久睡眠。
-        {
-            std::lock_guard<std::mutex> lk(state_->wait_mutex);
-            state_->closed.store(true);
+        state_->closed.store(true, std::memory_order_relaxed);
+
+        // 每个 worker 睡在自己的队列 cv 上，必须逐个唤醒
+        for (auto& q : state_->queues) {
+            q->cv.notify_all();
         }
-        state_->cv.notify_all();
 
         for (auto& t : workers_) {
             if (!t.joinable()) continue;
             if (t.get_id() == std::this_thread::get_id()) {
-                t.detach();          // 自己不能 join，只能 detach
+                t.detach();
             } else {
                 t.join();
             }
@@ -92,6 +85,7 @@ private:
 
     struct Queue {
         std::mutex mutex;
+        std::condition_variable cv;
         std::deque<Task> tasks;   // 自己取尾部(LIFO)，被别人偷头部(FIFO)
     };
 
@@ -103,111 +97,86 @@ private:
         }
 
         std::vector<std::unique_ptr<Queue>> queues;
-        std::atomic<std::size_t> pending{0};   // 队列中尚未执行的任务总数
         std::atomic<std::size_t> next{0};      // 轮转投递游标
         std::atomic<bool> closed{false};
-        std::mutex wait_mutex;                 // 保护 pending 自增与等待谓词的握手
-        std::condition_variable cv;
     };
 
-    //轮转投递
-    //   契约：
-    //     - 成功：任务入队，pending 恰好 +1，返回 true
-    //     - 已关闭：不入队、不动 pending，返回 false
-    //   顺序要求：先在 wait_mutex 下检查 closed 并 ++pending，再入队，最后 notify_one
-    //   异常安全：入队抛异常时要回滚 pending
+    // 轮转投递：只锁目标队列，不存在全局提交锁
     bool enqueue(Task task) {
-
         const std::shared_ptr<State> s = state_;
-        
-        // TODO
+        const std::size_t idx =
+            s->next.fetch_add(1, std::memory_order_relaxed) % s->queues.size();
+        Queue& q = *s->queues[idx];
+
         {
-            std::lock_guard<std::mutex> lk(s->wait_mutex);
-            if(s->closed.load()) {
-                return false;
-            }
-            s->pending.fetch_add(1,std::memory_order_relaxed);
+            std::lock_guard<std::mutex> lk(q.mutex);
+            if (s->closed.load(std::memory_order_relaxed)) return false;
+            q.tasks.push_back(std::move(task));
         }
-
-        const std::size_t n   = s->queues.size();
-        const std::size_t idx = s->next.fetch_add(1) % n;
-
-        try {
-            std::lock_guard<std::mutex> lk(s->queues[idx]->mutex);
-            s->queues[idx]->tasks.push_back(std::move(task));
-        } catch (...) {
-            s->pending.fetch_sub(1);
-            throw;
-        }
-
-        s->cv.notify_one();
+        q.cv.notify_one();
         return true;
     }
 
-    //从自己的队列尾部取任务（LIFO）
-    //   成功时 pending -1；失败返回 false
-    static bool try_pop_local(const std::shared_ptr<State>& s,
-                              std::size_t                   id, 
-                              Task&                         out) {
-        // TODO
-        std::unique_lock<std::mutex> lk(s->queues[id]->mutex);
-        if(s->queues[id]->tasks.empty()) return false;
-
-        out = std::move(s->queues[id]->tasks.back());
-        s->pending.fetch_sub(1);
-        s->queues[id]->tasks.pop_back();
+    static bool try_pop_local(Queue& q, Task& out) {
+        std::lock_guard<std::mutex> lk(q.mutex);
+        if (q.tasks.empty()) return false;
+        out = std::move(q.tasks.back());
+        q.tasks.pop_back();
         return true;
     }
 
-    //从其他 worker 队列的头部偷任务（FIFO）
-    //   从 (id + 1) 开始遍历，try_lock 而非阻塞；成功时 pending -1
-    //   约束：调用时不能持有任何队列锁
-    static bool try_steal(const std::shared_ptr<State>& s,
-                          std::size_t                   id, 
-                          Task&                         out) {
-        // TODO
+    static bool try_steal(const std::shared_ptr<State>& s, std::size_t id, Task& out) {
         const std::size_t n = s->queues.size();
-
         for (std::size_t k = 1; k < n; ++k) {
             Queue& q = *s->queues[(id + k) % n];
 
             std::unique_lock<std::mutex> lk(q.mutex, std::try_to_lock);
-            if (!lk.owns_lock()) continue;      // 锁被占用，跳过
-            if (q.tasks.empty()) continue;      // 没任务，跳过
+            if (!lk.owns_lock()) continue;
+            if (q.tasks.empty()) continue;
 
-            // 这里写三行：取 front、pop_front、--pending
             out = std::move(q.tasks.front());
             q.tasks.pop_front();
-            s->pending.fetch_sub(1,std::memory_order_relaxed);
             return true;
         }
         return false;
     }
 
-    //工作循环
-    //   循环：
-    //     1) try_pop_local 成功 -> 执行，continue
-    //     2) try_steal     成功 -> 执行，continue
-    //     3) 都没有 -> wait(wait_mutex, closed || pending > 0)
-    //     4) closed && pending == 0 -> return
-    static void worker_loop(std::shared_ptr<State>  s, 
-                            std::size_t             id) {
-        // TODO
+    static bool all_empty(const std::shared_ptr<State>& s) {
+        for (auto& q : s->queues) {
+            std::lock_guard<std::mutex> lk(q->mutex);
+            if (!q->tasks.empty()) return false;
+        }
+        return true;
+    }
+
+    static void worker_loop(std::shared_ptr<State> s, std::size_t id) {
+        Queue& mine = *s->queues[id];
         Task task;
+
         for (;;) {
-            if (try_pop_local(s, id, task) || try_steal(s, id, task)) {
+            if (try_pop_local(mine, task)) {
+                task();
+                continue;
+            }
+            if (try_steal(s, id, task)) {
                 task();
                 continue;
             }
 
-            std::unique_lock<std::mutex> lk(s->wait_mutex);
-            s->cv.wait(lk, [&] {
-                return s->closed.load() || s->pending.load() > 0;
-            });
+            std::unique_lock<std::mutex> lk(mine.mutex);
 
-            if (s->closed.load() && s->pending.load() == 0) {
-                return;
+            if (s->closed.load(std::memory_order_relaxed)) {
+                lk.unlock();
+                if (all_empty(s)) return;   // 排空后退出
+                continue;
             }
+
+            // 睡在自己的队列上。超时用于定期重试偷取：
+            // 别的队列可能有活，而本队列的 cv 不会被唤醒。
+            // 同时它也兜底了关闭通知可能落在"检查谓词与进入等待之间"的情况。
+            mine.cv.wait_for(lk, std::chrono::microseconds(500), [&] {
+                return !mine.tasks.empty() || s->closed.load(std::memory_order_relaxed);
+            });
         }
     }
 
