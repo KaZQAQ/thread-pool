@@ -276,6 +276,7 @@ bool try_push(T value) {
 - 动态批处理把 QPS 提升约 **7.9 倍**，同时 p50 下降约 8 倍（批量执行摊薄了每请求的调度与 CUDA 开销）
 - 低并发（8 客户端）时批窗口变成纯延迟税：每多等 1 ms，p50 增加约 1 ms
 - GPU 实现与 CPU 参考实现的最大误差 < 1e-6；构建开关 `THREAD_POOL_BUILD_SERVING`（默认 OFF）
+- 另提供极简 TCP 前端与网络端到端压测：64 客户端下动态批处理 QPS 从 8.3k 提升到 53k（约 6.4 倍）
 
 详见 [examples/serving/README.md](examples/serving/README.md)。
 
@@ -303,7 +304,8 @@ scripts/run-tsan.sh                  TSan 构建与测试（关闭 ASLR）
 - [x] 动态批处理推理服务示例（C++17 + CUDA，见 examples/serving）
 - [ ] 空闲 worker 的事件驱动唤醒（替代 500 µs 超时轮询）
 - [ ] 任务取消
-- [ ] 推理服务的 TCP/HTTP 前端与多 CUDA stream 副本
+- [x] 推理服务的 TCP 前端（回环测试，见 examples/serving）
+- [ ] 多 CUDA stream / 模型副本并发执行 batch
 
 ## License
 
