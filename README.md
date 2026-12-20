@@ -22,7 +22,7 @@ GCC/Clang CI matrix running Debug, Release, ASan/UBSan and TSan builds.
 - 关闭语义明确：排空已提交的任务后退出；关闭后提交抛 `std::runtime_error`
 - worker 持有任务队列的共享所有权，因此**池子可以在 worker 线程内部被析构**
 - 两种调度策略接口一致，可通过 typed test 在同一套用例下对比
-- 四套 CMake preset：`debug` / `release` / `asan` / `tsan`
+- 五套 CMake preset：`debug` / `release` / `asan` / `tsan` / `bench`，另提供 `serving`（需 CUDA）
 
 ## 快速开始
 
@@ -258,6 +258,26 @@ bool try_push(T value) {
 | 任务时长差异很大 | 两者接近，差异在噪声范围内 |
 | 任务短于约 10 µs | 都不合适，调度开销超过任务本身 |
 
+## 应用：动态批处理推理服务
+
+`examples/serving/` 在线程池之上实现了一个最小的推理服务：线程池负责请求预处理与后处理，
+`BatchScheduler` 在时间窗口内把并发请求攒成 batch，交给 CUDA MLP 在 GPU 上执行。
+
+实测环境：WSL2 / Ubuntu 24.04，RTX 4060 Laptop 8.6 GB，CUDA 12.0。
+64 个并发客户端、`max_delay = 2 ms` 时：
+
+| 配置 | QPS | p50 延迟 | p99 延迟 | 平均 batch |
+| --- | --- | --- | --- | --- |
+| 不批处理（`max_batch = 1`） | 7,304 | 7,644 µs | 15,057 µs | 1.0 |
+| 动态批处理（`max_batch = 64`） | 57,387 | 971 µs | 2,647 µs | 17.7 |
+| 动态批处理（`max_delay = 2 ms`） | 70,650 | 742 µs | 1,863 µs | 21.9 |
+
+- 动态批处理把 QPS 提升约 **7.9 倍**，同时 p50 下降约 8 倍（批量执行摊薄了每请求的调度与 CUDA 开销）
+- 低并发（8 客户端）时批窗口变成纯延迟税：每多等 1 ms，p50 增加约 1 ms
+- GPU 实现与 CPU 参考实现的最大误差 < 1e-6；构建开关 `THREAD_POOL_BUILD_SERVING`（默认 OFF）
+
+详见 [examples/serving/README.md](examples/serving/README.md)。
+
 ## 项目结构
 
 ```
@@ -267,7 +287,8 @@ include/thread_safe_queue.hpp        关闭感知的任务队列（按等待者�
 src/main.cpp                         示例程序
 tests/test_pool.cpp                  26 个用例（typed test 覆盖两种实现）
 benchmarks/bench_thread_pool.cpp     调度开销、并行加速比、手写线程对照
-CMakePresets.json                    debug / release / asan / tsan / bench
+examples/serving/                    动态批处理推理服务（线程池 + CUDA MLP）
+CMakePresets.json                    debug / release / asan / tsan / bench / serving
 scripts/run-tsan.sh                  TSan 构建与测试（关闭 ASLR）
 .github/workflows/ci.yml             5 个 job 的 CI 矩阵
 ```
@@ -278,8 +299,10 @@ scripts/run-tsan.sh                  TSan 构建与测试（关闭 ASLR）
 - [x] Work-stealing 调度（第二种实现，与全局队列共用同一套契约）
 - [x] 任务粒度不均与多生产者场景的基准
 - [x] `WorkStealingPool` 提交路径去掉全局锁（按队列加锁 + 按队列唤醒）
+- [x] 动态批处理推理服务示例（C++17 + CUDA，见 examples/serving）
 - [ ] 空闲 worker 的事件驱动唤醒（替代 500 µs 超时轮询）
 - [ ] 任务取消
+- [ ] 推理服务的 TCP/HTTP 前端与多 CUDA stream 副本
 
 ## License
 

@@ -37,6 +37,15 @@ if(THREAD_POOL_BUILD_BENCHMARKS)
     add_subdirectory(benchmarks)
 endif()
 
+option(THREAD_POOL_BUILD_SERVING "Build the dynamic batching inference example (requires CUDA)" OFF)
+if(THREAD_POOL_BUILD_SERVING)
+    if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+        set(CMAKE_CUDA_ARCHITECTURES native)
+    endif()
+    enable_language(CUDA)
+    add_subdirectory(examples/serving)
+endif()
+
 # ---------- 安装与导出 ----------
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
