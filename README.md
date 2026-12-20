@@ -191,6 +191,8 @@ GCC 13.3 `-O3 -DNDEBUG`；Google Benchmark 3 次重复取中位数，运行负�
 两者差距在 3% 以内：任务粒度均匀、单一生产者时，全局队列本身就是有效的负载均衡器，
 work-stealing 不会更快，但也没有额外代价。
 
+![线程池并行加速比](docs/charts/pool_scaling.svg)
+
 ### 任务粒度不均
 
 64 个任务中 8 个长任务（8 倍工作量）、56 个短任务（1/8 倍），单一生产者。
@@ -216,6 +218,8 @@ work-stealing 不会更快，但也没有额外代价。
 
 原因：`ThreadPool` 的所有生产者竞争同一把队列锁，耗时随生产者数量近似线性增长；
 `WorkStealingPool` 的提交只锁目标 worker 的队列（轮转分配），因此能随生产者数量横向扩展。
+
+![多生产者提交耗时](docs/charts/pool_producers.svg)
 
 ### 调度开销
 

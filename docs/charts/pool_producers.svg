@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="420" viewBox="0 0 760 420" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<rect width="760" height="420" fill="#ffffff"/>
+<text x="380" y="26" text-anchor="middle" font-size="16" font-weight="600" fill="#111827">Multi-producer submit time (8 workers, 500 empty tasks per producer)</text>
+<text x="380" y="42" text-anchor="middle" font-size="11" fill="#6b7280">Lower is better; ThreadPool serializes on one global queue lock</text>
+<line x1="72" y1="356.0" x2="732" y2="356.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="360.0" text-anchor="end" font-size="11" fill="#6b7280">0 ms</text>
+<line x1="72" y1="253.3" x2="732" y2="253.3" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="257.3" text-anchor="end" font-size="11" fill="#6b7280">20 ms</text>
+<line x1="72" y1="150.7" x2="732" y2="150.7" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="154.7" text-anchor="end" font-size="11" fill="#6b7280">40 ms</text>
+<line x1="72" y1="48.0" x2="732" y2="48.0" stroke="#e5e7eb" stroke-width="1"/>
+<text x="64" y="52.0" text-anchor="end" font-size="11" fill="#6b7280">60 ms</text>
+<line x1="72" y1="356" x2="732" y2="356" stroke="#374151" stroke-width="1.2"/>
+<line x1="72" y1="48" x2="72" y2="356" stroke="#374151" stroke-width="1.2"/>
+<text x="72.0" y="376" text-anchor="middle" font-size="11" fill="#6b7280">1</text>
+<text x="292.0" y="376" text-anchor="middle" font-size="11" fill="#6b7280">2</text>
+<text x="512.0" y="376" text-anchor="middle" font-size="11" fill="#6b7280">4</text>
+<text x="732.0" y="376" text-anchor="middle" font-size="11" fill="#6b7280">8</text>
+<text x="18" y="202" text-anchor="middle" font-size="12" fill="#111827" transform="rotate(-90 18 202)">elapsed (ms)</text>
+<polyline points="72.0,318.9 292.0,293.5 512.0,221.6 732.0,96.8" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="72.0" cy="318.9" r="4" fill="#2563eb"/>
+<circle cx="292.0" cy="293.5" r="4" fill="#2563eb"/>
+<circle cx="512.0" cy="221.6" r="4" fill="#2563eb"/>
+<circle cx="732.0" cy="96.8" r="4" fill="#2563eb"/>
+<polyline points="72.0,325.7 292.0,316.5 512.0,335.1 732.0,333.5" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="72.0" cy="325.7" r="4" fill="#dc2626"/>
+<circle cx="292.0" cy="316.5" r="4" fill="#dc2626"/>
+<circle cx="512.0" cy="335.1" r="4" fill="#dc2626"/>
+<circle cx="732.0" cy="333.5" r="4" fill="#dc2626"/>
+<text x="786.0" y="337.5" font-size="10" fill="#dc2626">4.38 ms</text>
+<text x="674.0" y="100.8" font-size="10" fill="#2563eb">50.49 ms</text>
+<rect x="582" y="49" width="12" height="12" rx="2" fill="#2563eb"/>
+<text x="600" y="59" font-size="11" fill="#111827">ThreadPool</text>
+<rect x="582" y="69" width="12" height="12" rx="2" fill="#dc2626"/>
+<text x="600" y="79" font-size="11" fill="#111827">WorkStealingPool</text>
+</svg>
