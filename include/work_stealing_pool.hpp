@@ -46,6 +46,11 @@ public:
 
     ~WorkStealingPool() { stop(); }
 
+    // 关闭语义：
+    //   - 已被 submit 接受的任务一定会在本函数返回前执行完（排空）
+    //   - 与 stop() 并发的 submit 要么成功（随后被排空），要么抛 std::runtime_error
+    //   - 这个保证不需要额外的 in-flight 计数：靠的是 enqueue 与 all_empty 共用
+    //     同一把队列锁（见 enqueue 内的不变量注释）
     void stop() {
         state_->closed.store(true, std::memory_order_relaxed);
 
@@ -108,6 +113,11 @@ private:
             s->next.fetch_add(1, std::memory_order_relaxed) % s->queues.size();
         Queue& q = *s->queues[idx];
 
+        // 不变量：closed 检查与 push 必须在同一把队列锁内完成。
+        // worker 退出前的 all_empty() 也要锁这把队列锁，所以它要么看到刚入队的任务
+        // 而继续工作，要么先完成退出检查——此时这里再读 closed 必然为 true 并拒绝提交。
+        // 把检查移到锁外会重新打开"任务留在一个没有 worker 的队列里"的窗口，
+        // 回归测试 SubmitRacingStopNeverStrandsTasks 会抓到。
         {
             std::lock_guard<std::mutex> lk(q.mutex);
             if (s->closed.load(std::memory_order_relaxed)) return false;

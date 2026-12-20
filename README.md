@@ -129,6 +129,7 @@ workers_.emplace_back([tasks = tasks_] {
 | 主线程调用 `stop()` | 排空队列后返回 |
 | worker 内调用 `stop()` | detach 自身后返回，剩余任务由该 worker 继续处理 |
 | 关闭后调用 `submit()` | 抛 `std::runtime_error` |
+| 与 `stop()` 并发的 `submit()` | 要么被接受并在 `stop()` 返回前执行完，要么抛异常；不会遗留任务 |
 | 串行重复调用 `stop()` | 安全 |
 
 关闭路径上有一个容易忽略的细节：**置位 `closed` 必须在条件变量的 mutex 保护下完成**。

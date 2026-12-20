@@ -2,6 +2,8 @@
 #include <work_stealing_pool.hpp>
 
 #include <atomic>
+#include <thread>
+#include <chrono>
 #include <functional>
 #include <future>
 #include <memory>
@@ -159,6 +161,50 @@ TYPED_TEST(PoolShutdown, StopFromInsideWorker) {
     });
 
     EXPECT_NO_THROW(f.get());
+}
+
+// submit 与 stop 并发：被接受的任务不能留在没有 worker 的队列里。
+// 守卫的是 enqueue 中"closed 检查 + push"与 worker 退出前 all_empty() 的锁配对。
+TYPED_TEST(PoolShutdown, SubmitRacingStopNeverStrandsTasks) {
+    constexpr int kRounds = 30;
+    constexpr int kProducers = 4;
+    constexpr int kTasksPerProducer = 50;
+
+    for (int round = 0; round < kRounds; ++round) {
+        TypeParam pool(4);
+        std::atomic<int> executed{0};
+        std::vector<std::vector<std::future<void>>> accepted(kProducers);
+
+        std::vector<std::thread> producers;
+        for (int p = 0; p < kProducers; ++p) {
+            producers.emplace_back([&, p] {
+                auto& v = accepted[static_cast<std::size_t>(p)];
+                for (int i = 0; i < kTasksPerProducer; ++i) {
+                    try {
+                        v.push_back(pool.submit([&executed] {
+                            executed.fetch_add(1, std::memory_order_relaxed);
+                        }));
+                    } catch (const std::runtime_error&) {
+                        break;   // 池已关闭
+                    }
+                }
+            });
+        }
+
+        std::this_thread::sleep_for(std::chrono::microseconds((round % 5) * 100));
+        pool.stop();
+        for (auto& t : producers) t.join();
+
+        std::size_t accepted_count = 0;
+        for (auto& v : accepted) {
+            for (auto& f : v) {
+                ++accepted_count;
+                EXPECT_EQ(f.wait_for(std::chrono::milliseconds(0)), std::future_status::ready)
+                    << "accepted task was stranded after stop() (round " << round << ")";
+            }
+        }
+        EXPECT_EQ(accepted_count, static_cast<std::size_t>(executed.load()));
+    }
 }
 
 TYPED_TEST(PoolShutdown, DestroyFromInsideWorker) {
