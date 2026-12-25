@@ -49,7 +49,7 @@ jobs:
 
       - name: Stress concurrency tests
         if: matrix.preset == 'debug'
-        run: ctest --preset debug --repeat until-fail:50 -R 'ThreadPoolConcurrency|ThreadPoolShutdown'
+        run: ctest --preset debug --repeat until-fail:50 --no-tests=error -R 'PoolConcurrency|PoolShutdown'
 
       - name: Build benchmarks
         if: matrix.preset == 'release'

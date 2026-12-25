@@ -218,3 +218,28 @@ TYPED_TEST(PoolShutdown, DestroyFromInsideWorker) {
     EXPECT_NO_THROW(f.get());
     EXPECT_EQ(pool, nullptr);
 }
+
+TYPED_TEST(PoolConcurrency, TaskCleanupCanSubmitToSamePool) {
+    using namespace std::chrono_literals;
+    auto pool = std::make_shared<TypeParam>(1);
+    auto done = std::make_shared<std::promise<void>>();
+    auto completed = done->get_future();
+    std::promise<void> entered, release;
+    auto gate = release.get_future().share();
+
+    // Discard the future so the worker owns the last reference to the capture.
+    auto cleanup = std::shared_ptr<int>(new int, [pool, done](int* p) {
+        delete p;
+        pool->submit([done] { done->set_value(); });
+    });
+    pool->submit([cleanup = std::move(cleanup), &entered, gate] {
+        entered.set_value();
+        gate.wait();
+    });
+    entered.get_future().wait();
+    auto next = pool->submit([] {});
+    release.set_value();
+    ASSERT_EQ(completed.wait_for(3s), std::future_status::ready);
+    ASSERT_EQ(next.wait_for(3s), std::future_status::ready);
+    pool->stop();
+}

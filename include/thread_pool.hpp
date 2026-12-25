@@ -20,8 +20,12 @@ public:
         try{
             for(std::size_t i = 0; i < num_threads; i++) {
                 workers_.emplace_back([tasks = tasks_](){
-                    std::function<void()> task;
-                    while (tasks->wait_and_pop(task)) task();
+                    for (;;) {
+                        // 在重新获取队列锁之前释放任务，捕获对象的析构可能再次提交。
+                        std::function<void()> task;
+                        if (!tasks->wait_and_pop(task)) break;
+                        task();
+                    }
                 });
             }
         } catch(...) {

@@ -161,9 +161,9 @@ private:
 
     static void worker_loop(std::shared_ptr<State> s, std::size_t id) {
         Queue& mine = *s->queues[id];
-        Task task;
-
         for (;;) {
+            // 每轮独立持有任务，避免在本地队列或被窃取队列的锁内析构旧任务。
+            Task task;
             if (try_pop_local(mine, task)) {
                 task();
                 continue;
