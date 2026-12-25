@@ -173,8 +173,8 @@ def scatter_chart(path, title, subtitle, xlabel, ylabel, points, x_max=None, y_m
         out.append(f'<circle cx="{xp(x):.1f}" cy="{yp(y):.1f}" r="5" fill="{color}" '
                    f'fill-opacity="0.85"/>')
         # label placement: alternate above / below to reduce collisions
-        dy = -10 if i % 2 == 0 else 16
-        anchor = "middle"
+        dy = [-10, 16, -10, 16, -10, -10][i]
+        anchor = "start" if i > 0 else "middle"
         out.append(f'<text x="{xp(x):.1f}" y="{yp(y)+dy:.1f}" text-anchor="{anchor}" '
                    f'font-size="10" fill="{COLORS["text"]}">{esc(lab)}</text>')
 
@@ -184,19 +184,20 @@ def scatter_chart(path, title, subtitle, xlabel, ylabel, points, x_max=None, y_m
 
 
 def main():
-    # 1) 线程池并行加速比（同一进程内对比，串行基线 23.86 ms）
+    # 1) 线程池并行加速比（同一进程内对比，串行基线 22.65 ms）
     threads = [1, 2, 4, 8, 16]
-    tp = [23.86 / 23.39, 23.86 / 11.72, 23.86 / 6.00, 23.86 / 3.37, 23.86 / 3.08]
-    ws = [23.86 / 22.67, 23.86 / 12.03, 23.86 / 6.07, 23.86 / 3.49, 23.86 / 3.13]
+    tp = [1.13, 2.17, 4.17, 7.06, 8.36]
+    ws = [1.15, 2.22, 4.26, 7.11, 8.27]
+
     line_chart(
         OUT / "pool_scaling.svg",
         "Thread pool speedup vs threads (uniform workload, 64 tasks x 0.3 ms)",
-        "Serial baseline 23.86 ms; same-process comparison on i9-13900HX / WSL2",
+        "Serial baseline 22.65 ms; same-process comparison on i9-13900HX / WSL2",
         [str(t) for t in threads],
         [("ThreadPool", COLORS["tp"], [round(v, 2) for v in tp]),
          ("WorkStealingPool", COLORS["ws"], [round(v, 2) for v in ws])],
-        "speedup (x)", y_fmt="{:.1f}x", y_max=8.0,
-        annotations=[(0, 4, "7.75x", 0, -10), (1, 4, "7.62x", 0, 16)],
+        "speedup (x)", y_fmt="{:.1f}x", y_max=9.5, legend_pos="top-left",
+        annotations=[(0, 4, "8.36x", 0, -10), (1, 4, "8.27x", 0, 16)],
     )
 
     # 2) 多生产者提交耗时（越低越好）
@@ -206,21 +207,22 @@ def main():
         "Multi-producer submit time (8 workers, 500 empty tasks per producer)",
         "Lower is better; ThreadPool serializes on one global queue lock",
         [str(p) for p in producers],
-        [("ThreadPool", COLORS["tp"], [7.23, 12.18, 26.19, 50.49]),
-         ("WorkStealingPool", COLORS["ws"], [5.91, 7.70, 4.07, 4.38])],
-        "elapsed (ms)", y_fmt="{:.0f} ms", y_max=55,
-        annotations=[(1, 3, "4.38 ms", 54, 4), (0, 3, "50.49 ms", -58, 4)],
+        [("ThreadPool", COLORS["tp"], [5.58, 8.75, 18.39, 37.07]),
+         ("WorkStealingPool", COLORS["ws"], [4.63, 4.79, 2.28, 2.64])],
+        "elapsed (ms)", y_fmt="{:.0f} ms", y_max=42, legend_pos="top-left",
+        annotations=[(1, 3, "2.64 ms", -52, -9), (0, 3, "37.07 ms", -58, 4)],
     )
 
     # 3) 推理服务：QPS vs p99 延迟（进程内，64 客户端）
     points = [
-        (15.06, 7304, "batch=1"),
-        (5.99, 26205, "batch=8"),
-        (4.59, 37255, "batch=16"),
-        (3.19, 52319, "batch=32"),
-        (2.65, 57387, "batch=64"),
-        (1.86, 70650, "batch=64, 2ms"),
+        (14.663, 7184, "batch=1"),
+        (5.930, 25779, "batch=8"),
+        (4.427, 35714, "batch=16"),
+        (2.710, 51788, "batch=32"),
+        (2.620, 58360, "batch=64"),
+        (1.871, 69368, "batch=64, 2ms"),
     ]
+
     scatter_chart(
         OUT / "serving_qps_p99.svg",
         "Dynamic batching: QPS vs p99 latency (64 clients, in-process)",
@@ -230,7 +232,7 @@ def main():
 
     # 4) 批窗口的延迟税（8 客户端）
     delays = [0, 0.5, 1, 2, 5, 10]
-    p50 = [0.289, 0.878, 1.389, 2.440, 5.857, 11.006]
+    p50 = [0.291, 0.885, 1.408, 2.45, 5.549, 10.72]
     line_chart(
         OUT / "serving_window.svg",
         "Batch window is a latency tax when concurrency is low (8 clients)",

@@ -4,7 +4,7 @@
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-blue)
 ![header-only](https://img.shields.io/badge/header--only-yes-brightgreen)
 
-两个 header-only 的 C++17 线程池实现，共用同一套接口契约与 **26 个 GoogleTest 用例**：
+两个 header-only 的 C++17 线程池实现，共用同一套接口契约与 **30 个 GoogleTest 用例**：
 
 - **`ThreadPool`**：单个全局任务队列
 - **`WorkStealingPool`**：每个 worker 一条本地队列，轮转投递 + 本地 LIFO 取任务 + 跨队列 FIFO 偷取
@@ -12,7 +12,7 @@
 CI 在 GCC 13 上覆盖 Debug、Release、ASan/UBSan、TSan 四种配置，并用 Clang 做额外编译验证。
 
 A header-only C++17 thread pool with two scheduling strategies (global queue and
-work stealing), sharing one contract and a 26-case GoogleTest suite, verified by a
+work stealing), sharing one contract and a 30-case GoogleTest suite, verified by a
 GCC/Clang CI matrix running Debug, Release, ASan/UBSan and TSan builds.
 
 ## 特性
@@ -150,14 +150,16 @@ worker 的等待谓词是 `closed \|\| pending > 0`，谓词检查与 `cv.wait` 
 
 ## 测试
 
-同一份用例通过 `TYPED_TEST` 对两个实现各实例化一次，共 **26 个 gtest 用例**，
-注册为 13 条 ctest（每条同时覆盖两个实现）。
+同一份用例通过 `TYPED_TEST` 对两个实现各实例化一次，共 **30 个 gtest 用例**，
+注册为 15 条 ctest（每条同时覆盖两个实现）。
 
 | 套件 | 用例 |
 | --- | --- |
 | `PoolApi`（7） | `SubmitReturnsInt`、`SubmitReturnsVoid`、`SubmitCapturedByValue`、`SubmitStdFunctionLvalue`、`ZeroThreadsThrows`、`FutureCanOnlyBeConsumedOnce`、`SubmitMoveOnlyCallable` |
-| `PoolConcurrency`（2） | `TaskExceptionPropagates`、`EveryTaskRunsExactlyOnce` |
-| `PoolShutdown`（4） | `SubmitAfterStopThrows`、`QueuedTasksDrainBeforeStop`、`StopFromInsideWorker`、`DestroyFromInsideWorker` |
+| `PoolConcurrency`（3） | `TaskExceptionPropagates`、`EveryTaskRunsExactlyOnce`、`TaskCleanupCanSubmitToSamePool` |
+| `PoolShutdown`（5） | `SubmitAfterStopThrows`、`QueuedTasksDrainBeforeStop`、`StopFromInsideWorker`、`DestroyFromInsideWorker`、`SubmitRacingStopNeverStrandsTasks` |
+
+worker 在下一次获取队列锁之前释放已完成的任务。回归测试覆盖捕获对象析构时向同一个线程池再次提交任务的场景。
 
 CI 矩阵：GCC 13 × {Debug, Release, ASan/UBSan, TSan} + Clang × Debug。
 并发与关闭相关用例在 Debug 构建下额外重复 50 次（`ctest --repeat until-fail:50`）。
@@ -172,24 +174,21 @@ CI 矩阵：GCC 13 × {Debug, Release, ASan/UBSan, TSan} + Clang × Debug。
 
 ## 性能
 
-环境：WSL2 / Ubuntu 24.04，Intel i9-13900HX（16 核 32 线程，P+E 混合架构），
-GCC 13.3 `-O3 -DNDEBUG`；Google Benchmark 3 次重复取中位数，运行负载 < 1。
-负载：64 个任务，每个约 0.3 ms 浮点运算。
+WSL2 / Ubuntu 24.04，i9-13900HX，GCC 13.3 Release。Google Benchmark 各配置固定 12 次迭代，重复 3 轮，以下耗时取墙钟时间中位数。复测参数为 `--benchmark_min_time=12x --benchmark_repetitions=3 --benchmark_report_aggregates_only=true`。
 
 ### 并行计算加速比
 
-同一进程内交替运行两个实现，避免机器状态漂移（64 个任务，每个约 0.3 ms）。
+每轮将 64 个等量计算任务分配给指定数量的 worker。
 
 | 线程数 | 1 | 2 | 4 | 8 | 16 |
 | --- | --- | --- | --- | --- | --- |
-| 串行基线 | 23.86 ms | — | — | — | — |
-| `ThreadPool` | 23.39 ms | 11.72 ms | 6.00 ms | 3.37 ms | 3.08 ms |
-| **加速比** | 1.02x | 2.04x | 3.98x | 7.08x | **7.75x** |
-| `WorkStealingPool` | 22.67 ms | 12.03 ms | 6.07 ms | 3.49 ms | 3.13 ms |
-| **加速比** | 1.05x | 1.98x | 3.93x | 6.84x | **7.62x** |
+| 串行基线 | 22.65 ms | — | — | — | — |
+| `ThreadPool` | 20.06 ms | 10.42 ms | 5.44 ms | 3.21 ms | 2.71 ms |
+| 加速比 | 1.13× | 2.17× | 4.17× | 7.06× | 8.36× |
+| `WorkStealingPool` | 19.70 ms | 10.20 ms | 5.31 ms | 3.19 ms | 2.74 ms |
+| 加速比 | 1.15× | 2.22× | 4.26× | 7.11× | 8.27× |
 
-两者差距在 3% 以内：任务粒度均匀、单一生产者时，全局队列本身就是有效的负载均衡器，
-work-stealing 不会更快，但也没有额外代价。
+均匀负载下，两种实现在 16 线程时均达到串行基线的 8 倍以上。
 
 ![线程池并行加速比](docs/charts/pool_scaling.svg)
 
@@ -199,40 +198,35 @@ work-stealing 不会更快，但也没有额外代价。
 
 | 线程数 | 1 | 2 | 4 | 8 | 16 |
 | --- | --- | --- | --- | --- | --- |
-| `ThreadPool` | 25.46 ms | 14.71 ms | 8.30 ms | 7.07 ms | 6.17 ms |
-| `WorkStealingPool` | 24.53 ms | 13.81 ms | 8.04 ms | 5.98 ms | 6.93 ms |
-| WS / Global | 1.04x | 1.07x | 1.03x | 1.18x | 0.89x |
+| `ThreadPool` | 22.90 ms | 11.46 ms | 6.05 ms | 3.80 ms | 3.97 ms |
+| `WorkStealingPool` | 22.12 ms | 11.20 ms | 6.03 ms | 3.80 ms | 4.61 ms |
+| 全局耗时 / 工作窃取耗时 | 1.04× | 1.02× | 1.00× | 1.00× | 0.86× |
 
-差异基本在噪声范围内，16 线程下 WS 略慢：本地队列仍可能出现长任务堆积，
-而全局队列天然把所有 worker 拉到同一个队头。
+8 线程时耗时接近，16 线程时全局队列更快。
 
 ### 多生产者提交
 
-8 个 worker，P 个生产者线程各提交 500 个空任务。这是 work-stealing 真正占优的场景。
+8 个 worker，P 个生产者线程各提交 500 个空任务。
 
 | 生产者数 | 1 | 2 | 4 | 8 |
 | --- | --- | --- | --- | --- |
-| `ThreadPool` | 7.23 ms | 12.18 ms | 26.19 ms | 50.49 ms |
-| `WorkStealingPool` | 5.91 ms | 7.70 ms | 4.07 ms | 4.38 ms |
-| **提升** | 1.22x | 1.58x | **6.44x** | **11.53x** |
+| `ThreadPool` | 5.58 ms | 8.75 ms | 18.39 ms | 37.07 ms |
+| `WorkStealingPool` | 4.63 ms | 4.79 ms | 2.28 ms | 2.64 ms |
+| 全局耗时 / 工作窃取耗时 | 1.21× | 1.83× | 8.08× | 14.04× |
 
-原因：`ThreadPool` 的所有生产者竞争同一把队列锁，耗时随生产者数量近似线性增长；
-`WorkStealingPool` 的提交只锁目标 worker 的队列（轮转分配），因此能随生产者数量横向扩展。
+同样的 4,000 个空任务，8 个生产者下分队列耗时更短。计时包含生产者线程创建、提交和等待完成。
 
 ![多生产者提交耗时](docs/charts/pool_producers.svg)
 
 ### 调度开销
 
-空任务的每任务延迟随线程数上升，约 **1 µs（单 worker）到 10~16 µs（多 worker）**，
-主要来自线程唤醒与调度切换，两个实现处于同一量级。
+每轮 2,000 个空任务，按总墙钟时间折算，单 worker 每任务约 0.53–0.92 µs，多 worker 约 2.68–13.63 µs。实际选择应以目标负载为准。
 
-> 经验值：任务本身比调度开销（约 10 µs）短得多时，使用线程池是负优化。
-
-### 一次被基准测试纠正的"优化"
+### 项目结构优化
 
 早期版本为了降低空任务开销，把入队通知从"每次 push 都 `notify_one`"改成了
 "仅在队列由空变非空时通知"。空任务微基准因此变好（8~12 µs → 2~4 µs），
-但**并行加速比被彻底破坏**：队列非空时不再唤醒任何人，结果只有一个 worker 在干活，
+但**并行加速比被破坏**：队列非空时不再唤醒任何人，结果只有一个 worker 在干活，
 1~16 线程耗时全部停留在 20.4 ms。
 
 加入并行加速比基准后暴露了这次回归。最终方案是**只在确有线程在等待时才通知**：
@@ -252,35 +246,30 @@ bool try_push(T value) {
 ```
 
 修复后并行加速比恢复，空任务开销与"每次通知"相近。
-教训：**单一微基准的改善有可能是另一个更重要负载的退化，性能优化必须同时看多个指标。**
+**单一微基准的改善有可能是另一个更重要负载的退化，性能优化必须同时看多个指标。**
 
 ### 该用哪个实现
 
 | 场景 | 建议 |
 | --- | --- |
 | 单生产者、任务粒度均匀 | 两者等价，选实现更简单的 `ThreadPool` |
-| 多生产者并发提交 | `WorkStealingPool`，最多约 10 倍优势 |
-| 任务时长差异很大 | 两者接近，差异在噪声范围内 |
-| 任务短于约 10 µs | 都不合适，调度开销超过任务本身 |
+| 多生产者并发提交 | `WorkStealingPool`，本次 8 生产者下耗时比约 14.04× |
+| 任务时长差异很大 | 按任务分布实测，关注长任务堆积 |
+| 任务短于约 10 µs | 先测调度开销，考虑合并任务 |
 
 ## 应用：动态批处理推理服务
 
 `examples/serving/` 在线程池之上实现了一个最小的推理服务：线程池负责请求预处理与后处理，
 `BatchScheduler` 在时间窗口内把并发请求攒成 batch，交给 CUDA MLP 在 GPU 上执行。
 
-实测环境：WSL2 / Ubuntu 24.04，RTX 4060 Laptop 8.6 GB，CUDA 12.0。
-64 个并发客户端、`max_delay = 2 ms` 时：
+WSL2 / Ubuntu 24.04，RTX 4060 Laptop，CUDA 12.0。64 个闭环客户端各请求 50 次，每列取三轮中位数。基线为批量上限 1、窗口 0，动态批处理为上限 64、窗口 2 ms。
 
-| 配置 | QPS | p50 延迟 | p99 延迟 | 平均 batch |
-| --- | --- | --- | --- | --- |
-| 不批处理（`max_batch = 1`） | 7,304 | 7,644 µs | 15,057 µs | 1.0 |
-| 动态批处理（`max_batch = 64`） | 57,387 | 971 µs | 2,647 µs | 17.7 |
-| 动态批处理（`max_delay = 2 ms`） | 70,650 | 742 µs | 1,863 µs | 21.9 |
+| 路径 | 基线 QPS | 动态批处理 QPS | 吞吐比 | 基线 p99 | 动态批处理 p99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 进程内 | 7,184 | 69,368 | 9.66× | 14.66 ms | 1.87 ms |
+| TCP 回环 | 7,261 | 57,057 | 7.86× | 13.27 ms | 2.19 ms |
 
-- 动态批处理把 QPS 提升约 **7.9 倍**，同时 p50 下降约 8 倍（批量执行摊薄了每请求的调度与 CUDA 开销）
-- 低并发（8 客户端）时批窗口变成纯延迟税：每多等 1 ms，p50 增加约 1 ms
-- GPU 实现与 CPU 参考实现的最大误差 < 1e-6；构建开关 `THREAD_POOL_BUILD_SERVING`（默认 OFF）
-- 另提供极简 TCP 前端与网络端到端压测：64 客户端下动态批处理 QPS 从 8.3k 提升到 53k（约 6.4 倍）
+8 客户端场景下，额外等待会增加延迟。GPU 与 CPU 参考实现的最大绝对误差小于 1e-6。构建开关 `THREAD_POOL_BUILD_SERVING` 默认关闭。
 
 详见 [examples/serving/README.md](examples/serving/README.md)。
 
@@ -291,7 +280,7 @@ include/thread_pool.hpp              全局队列实现
 include/work_stealing_pool.hpp       每 worker 本地队列 + 偷取
 include/thread_safe_queue.hpp        关闭感知的任务队列（按等待者数量决定是否唤醒）
 src/main.cpp                         示例程序
-tests/test_pool.cpp                  26 个用例（typed test 覆盖两种实现）
+tests/test_pool.cpp                  30 个用例（typed test 覆盖两种实现）
 benchmarks/bench_thread_pool.cpp     调度开销、并行加速比、手写线程对照
 examples/serving/                    动态批处理推理服务（线程池 + CUDA MLP）
 CMakePresets.json                    debug / release / asan / tsan / bench / serving
